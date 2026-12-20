@@ -75,6 +75,95 @@ function Pair {
     return (Reached $out)
 }
 
+# This computer's IPv4 addresses on the local network (not loopback or link-local)
+function LocalAddresses {
+    $ips = @()
+    try {   # the adapters that reach the internet (a gateway): not a VPN's or a virtual machine's
+        $ips = @(Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4DefaultGateway } |
+            ForEach-Object { $_.IPv4Address.IPAddress })
+    } catch {}
+    if ($ips.Count -gt 0) { return @($ips | Select-Object -Unique) }
+    try {
+        $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.PrefixLength -ge 16 } |
+            ForEach-Object { $_.IPAddress }
+    } catch {
+        $ips = [Net.Dns]::GetHostAddresses([Net.Dns]::GetHostName()) |
+            Where-Object { $_.AddressFamily -eq 'InterNetwork' -and "$_" -notmatch '^(127\.|169\.254\.)' } |
+            ForEach-Object { "$_" }
+    }
+    @($ips | Select-Object -Unique)
+}
+
+# Every device on this Wi-Fi with port 5555 open (an Android TV with USB debugging on): this computer's /24 and the
+# neighbours it already knows, tried all at once, about two seconds
+function FindTvs {
+    $mine = @(LocalAddresses)
+    $targets = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($ip in $mine) {
+        $net = ($ip -split '\.')[0..2] -join '.'
+        for ($i = 1; $i -le 254; $i++) { [void]$targets.Add("$net.$i") }
+    }
+    try {
+        Get-NetNeighbor -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.State -ne 'Unreachable' } |
+            Where-Object { $_.IPAddress -match '^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)' } |
+            ForEach-Object { [void]$targets.Add($_.IPAddress) }   # on the same network, a bigger one than a /24
+    } catch {}
+    foreach ($ip in $mine) { [void]$targets.Remove($ip) }
+    $tries = @()
+    foreach ($t in $targets) {
+        if ($t -match '\.(0|255)$') { continue }
+        $c = New-Object System.Net.Sockets.TcpClient
+        try { $tries += [pscustomobject]@{ Ip = $t; Client = $c; Wait = $c.BeginConnect($t, 5555, $null, $null) } } catch { $c.Close() }
+    }
+    Start-Sleep -Milliseconds 1500
+    $found = @()
+    foreach ($x in $tries) {
+        if ($x.Wait.IsCompleted -and $x.Client.Connected) { $found += $x.Ip }
+        try { $x.Client.Close() } catch {}
+    }
+    @($found | Sort-Object { [version]$_ })
+}
+
+# A found device's name on the network, when it has one (many TVs do), in half a second at most
+function NameOf($ip) {
+    try {
+        $w = [Net.Dns]::BeginGetHostEntry($ip, $null, $null)
+        if ($w.AsyncWaitHandle.WaitOne(500)) {
+            $n = [Net.Dns]::EndGetHostEntry($w).HostName
+            if ($n -and $n -ne $ip) { return " ($n)" }
+        }
+    } catch {}
+    ''
+}
+
+# The TV's address: found on the Wi-Fi when it can be, else typed. Returns the IP alone.
+function PickTv {
+    for ($round = 1; $round -le 3; $round++) {
+        Say 'Looking for your TV on this Wi-Fi...'
+        $tvs = @(FindTvs)   # @(): one TV is still a list, not its address alone
+        if ($tvs.Count -eq 1) {
+            $a = Read-Host "  Found a TV at $($tvs[0])$(NameOf $tvs[0]). Is this your TV? [Y/n]"
+            if ($a -notmatch '^[nN]') { return $tvs[0] }
+        } elseif ($tvs.Count -gt 1) {
+            for ($i = 0; $i -lt $tvs.Count; $i++) { Write-Host "  $($i + 1). $($tvs[$i])$(NameOf $tvs[$i])" }
+            $a = Read-Host "  Which one is your TV? Type its number (or press Enter to type its IP address)"
+            if ($a -match '^\d+$' -and [int]$a -ge 1 -and [int]$a -le $tvs.Count) { return $tvs[[int]$a - 1] }
+            break
+        } else {
+            Write-Host "  No TV answered. Try these on the TV, then press Enter:" -ForegroundColor Yellow
+            Write-Host '    1. Settings -> System -> Developer options -> USB debugging: turn it off, then on'
+            Write-Host '    2. Restart the TV: hold the remote''s Power button -> Restart'
+            Write-Host '    3. Newer TVs and Chromecast: Developer options -> Wireless debugging -> on'
+            Write-Host '  Check too that this computer is on the same Wi-Fi as the TV (not a guest network).'
+            $a = (Read-Host '  Press Enter to look again, or type the TV''s IP address') -replace '\s', ''
+            if ($a -match '^\d{1,3}(\.\d{1,3}){3}(:\d+)?$') { return ($a -split ':')[0] }
+        }
+    }
+    $ip = Ask "The TV's IP address (on the TV: Settings -> Network & Internet -> your Wi-Fi), like 192.168.1.20" '^\d{1,3}(\.\d{1,3}){3}(:\d+)?$'
+    ($ip -split ':')[0]
+}
+
 try {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 
@@ -116,8 +205,7 @@ try {
     try { $isZip = ($f.ReadByte() -eq 0x50) -and ($f.ReadByte() -eq 0x4B) } finally { $f.Close() }
     if (-not $isZip) { Fail "The download isn't an app. Run this again in a minute." }
 
-    $ip = Ask "The TV's IP address (on the TV: Settings -> Network & Internet -> your Wi-Fi), like 192.168.1.20" '^\d{1,3}(\.\d{1,3}){3}(:\d+)?$'
-    $ip = ($ip -split ':')[0]
+    $ip = PickTv
     $dev = "${ip}:5555"
 
     Say "Connecting to the TV at $ip..."

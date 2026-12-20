@@ -63,6 +63,79 @@ pair() {
     reached "$out"
 }
 
+# This computer's address on the local network (the one its internet goes through)
+local_ip() {
+    case "$(uname -s)" in
+        Darwin) ipconfig getifaddr "$(route -n get default 2> /dev/null | awk '/interface:/{print $2}')" 2> /dev/null \
+            || ipconfig getifaddr en0 2> /dev/null ;;
+        *) { ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; hostname -I 2> /dev/null | tr ' ' '\n'; } \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 ;;
+    esac
+}
+
+# Prints the address if something answers on port 5555 within a second (an Android TV with USB debugging on)
+NC_TIMEOUT=""
+if command -v nc > /dev/null 2>&1; then
+    if nc -h 2>&1 | grep -q -- ' -G '; then NC_TIMEOUT="-G 1"; else NC_TIMEOUT="-w 1"; fi   # macOS's nc, else Linux's
+fi
+probe() {
+    if [ -n "$NC_TIMEOUT" ]; then
+        # shellcheck disable=SC2086
+        nc -z $NC_TIMEOUT "$1" 5555 > /dev/null 2>&1 && echo "$1"
+    else
+        ( exec 3<> "/dev/tcp/$1/5555" ) > /dev/null 2>&1 & local pid=$!
+        ( sleep 1; kill "$pid" 2> /dev/null ) > /dev/null 2>&1 &
+        wait "$pid" 2> /dev/null && echo "$1"
+    fi
+}
+
+# Every device on this Wi-Fi (this computer's /24) with port 5555 open, tried all at once: about two seconds
+find_tvs() {
+    local me net i
+    me=$(local_ip)
+    [[ "$me" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+    net=${me%.*}
+    for i in $(seq 1 254); do
+        [ "$net.$i" = "$me" ] || probe "$net.$i" &
+    done 2> /dev/null
+    wait
+}
+
+# The TV's address: found on the Wi-Fi when it can be, else typed. Prints the IP alone.
+pick_tv() {
+    local round tvs n a i
+    for round in 1 2 3; do
+        say "Looking for your TV on this Wi-Fi…" >&2
+        tvs=$(find_tvs | sort -t . -k 4,4n)
+        n=$(printf '%s' "$tvs" | grep -c . || true)
+        if [ "$n" -eq 1 ]; then
+            a=$(ask "  Found a TV at $tvs. Is this your TV? [Y/n]")
+            [[ "$a" == [nN]* ]] || { printf '%s' "$tvs"; return; }
+        elif [ "$n" -gt 1 ]; then
+            i=1
+            while read -r t; do echo "  $i. $t" >&2; i=$((i + 1)); done <<< "$tvs"
+            a=$(ask "  Which one is your TV? Type its number (or press Enter to type its IP address):")
+            if [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le "$n" ]; then
+                printf '%s' "$(sed -n "${a}p" <<< "$tvs")"; return
+            fi
+            break
+        else
+            {
+                printf '\033[33m  No TV answered. Try these on the TV, then press Enter:\033[0m\n'
+                echo "    1. Settings → System → Developer options → USB debugging: turn it off, then on"
+                echo "    2. Restart the TV: hold the remote's Power button → Restart"
+                echo "    3. Newer TVs and Chromecast: Developer options → Wireless debugging → on"
+                echo "  Check too that this computer is on the same Wi-Fi as the TV (not a guest network)."
+            } >&2
+            a=$(ask "  Press Enter to look again, or type the TV's IP address:")
+            if [[ "$a" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]+)?$ ]]; then printf '%s' "${a%%:*}"; return; fi
+        fi
+    done
+    a=$(ask_for "The TV's IP address (on the TV: Settings → Network & Internet → your Wi-Fi), like 192.168.1.20:" \
+        '^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]+)?$')
+    printf '%s' "${a%%:*}"
+}
+
 mkdir -p "$DIR" && cd "$DIR" || fail "Couldn't open the folder $DIR."
 
 # adb: this computer's own if it's recent (platform-tools 30 or newer: older ones can't pair with a Chromecast), else
@@ -98,9 +171,7 @@ curl -fL --progress-bar -o SuperTV.apk.part "$APK_URL" && mv -f SuperTV.apk.part
     || fail "Couldn't download Super TV. Check the internet connection and run this again."
 [ "$(head -c 2 SuperTV.apk)" = "PK" ] || fail "The download isn't an app. Run this again in a minute."
 
-ip=$(ask_for "The TV's IP address (on the TV: Settings → Network & Internet → your Wi-Fi), like 192.168.1.20:" \
-    '^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]+)?$')
-ip=${ip%%:*}
+ip=$(pick_tv)
 dev="$ip:5555"
 
 say "Connecting to the TV at $ip…"

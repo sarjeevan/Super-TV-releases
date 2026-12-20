@@ -27,7 +27,10 @@ computer with adb, and the person does the taps on the TV.
 ## Steps
 
 1. **Ask** which TV it is (brand and model, or the streamer: Chromecast with Google TV, Google TV Streamer, onn 4K)
-   and its IP address (on the TV: Settings → Network & Internet → their Wi-Fi network → IP address).
+   and its IP address (on the TV: Settings → Network & Internet → their Wi-Fi network → IP address). If they don't
+   know it, find it once USB debugging is on (step 2): the devices on this computer's network (its /24) with port
+   5555 open, each tried with a one-second timeout; with more than one, ask which. None answers: USB debugging off
+   and on, restart the TV, or use Wireless debugging (step 5).
 2. **USB debugging, on the TV:** Settings → System → About → move to *Android TV OS build* and press OK 7 times
    (older Android TVs: Settings → Device Preferences → About → Build). Then Settings → System → Developer options →
    *USB debugging* on.

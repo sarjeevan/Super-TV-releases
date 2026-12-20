@@ -28,7 +28,8 @@ Without an AI assistant, the steps below take about 10 minutes.
 1. **Settings → System → About**, move to **Android TV OS build** and press OK 7 times, until it says you're a
    developer. (Older Android TVs: Settings → Device Preferences → About → Build.)
 2. **Settings → System → Developer options → USB debugging**: on. (Older: Device Preferences → Developer options.)
-3. Write down the TV's **IP address**: Settings → Network & Internet → your Wi-Fi network (like `192.168.1.20`).
+3. The installer finds the TV on the Wi-Fi by itself. If it can't, it asks for the TV's **IP address**: Settings →
+   Network & Internet → your Wi-Fi network (like `192.168.1.20`).
 
 On a **Chromecast with Google TV**, also turn on **Wireless debugging** in Developer options: the installer asks for
 its pairing code.
@@ -47,7 +48,7 @@ its pairing code.
 bash <(curl -fsSL https://raw.githubusercontent.com/sarjeevan/Super-TV-releases/main/install.sh)
 ```
 
-It asks for the TV's IP address, downloads the latest Super TV (and adb, Android's own connection tool from Google,
+It finds the TV on the Wi-Fi (or asks for its IP address), downloads the latest Super TV (and adb, Android's own connection tool from Google,
 if the computer doesn't have it), installs it and opens it on the TV. You can also download this page
 (**Code → Download ZIP**), unzip it (Windows: right-click → **Extract All**) and run `install.bat` (Windows) or
 `bash install.sh` (Mac, Linux) from the folder.
